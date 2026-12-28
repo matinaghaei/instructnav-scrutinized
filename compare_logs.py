@@ -1,182 +1,193 @@
+#!/usr/bin/env python3
+"""Compare ObjectNav method logs by scene and goal object."""
+
 import argparse
 import os
+import shlex
 import sys
+from collections import defaultdict
+from pathlib import Path
+from typing import Dict, Iterable, List
+
+from goal_objects import GOAL_OBJECTS_FILENAME, load_goal_objects, short_scene_id
 
 
-def parse_arguments():
+def parse_arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description=(
-            "Compare log files by per-scene success rate. "
-            "Print scenes sorted by how much better the focus log does "
-            "compared to the other log file(s)."
-        )
+        description="Compare metrics from ObjectNav logs by scene and/or goal."
     )
+    parser.add_argument("log_files", nargs="+", help="Two or more method logs")
     parser.add_argument(
-        "log_files",
+        "-n",
+        "--names",
         nargs="+",
-        help="Paths to log files (at least two).",
+        help="Method names in the same order as the log files",
     )
     parser.add_argument(
-        "-f", "--focus",
-        type=int,
-        default=0,
-        help=(
-            "Index (0-based) of the log file to treat as the focus/baseline. "
-            "Default: 0 (the first log file)."
-        ),
+        "-m",
+        "--metric",
+        default="success",
+        choices=["success", "spl", "steps", "action_affordance_rate"],
     )
     parser.add_argument(
-        "-n", "--names",
-        nargs="*",
+        "-g",
+        "--group-by",
+        nargs="+",
+        choices=["scene", "goal", "scene_goal"],
+        default=["scene", "goal"],
+        help="Tables to print (default: scene goal)",
+    )
+    parser.add_argument(
+        "--goals-file",
+        action="append",
         help=(
-            "Optional human-readable names for the log files, in the same "
-            "order as the paths. If omitted, basenames of the paths are used."
+            "Goal metadata file. Supply once for all logs or once per log. "
+            "By default each log's sibling goal_objects.txt is used."
         ),
     )
     return parser.parse_args()
 
 
-def parse_log_file(path):
-    """
-    Parse a log file and return a dict:
-        scene_id -> average success (float)
-    """
-    scene_success_sum = {}
-    scene_counts = {}
+def parse_key_values(line: str) -> Dict[str, str]:
+    values = {}
+    for part in shlex.split(line):
+        if "=" in part:
+            key, value = part.split("=", 1)
+            values[key] = value
+    return values
 
-    try:
-        with open(path, "r") as f:
-            for line_number, line in enumerate(f, start=1):
-                line = line.strip()
-                if not line:
-                    continue
 
-                parts = line.split()
-                data = {}
-                for part in parts:
-                    if "=" in part:
-                        key, value = part.split("=", 1)
-                        data[key] = value
+def goal_files_for_logs(args: argparse.Namespace) -> List[Path]:
+    if not args.goals_file:
+        return [Path(path).parent / GOAL_OBJECTS_FILENAME for path in args.log_files]
+    if len(args.goals_file) == 1:
+        return [Path(args.goals_file[0])] * len(args.log_files)
+    if len(args.goals_file) != len(args.log_files):
+        raise ValueError("--goals-file must be supplied once or once per log")
+    return [Path(path) for path in args.goals_file]
 
-                scene_id = data.get("scene_id")
-                success_str = data.get("success")
 
-                if scene_id is None or success_str is None:
-                    # No scene or success: skip
-                    continue
+def parse_log(path: str, goals_path: Path, metric: str) -> List[dict]:
+    goals = load_goal_objects(goals_path)
+    episodes = []
+    with open(path, encoding="utf-8") as log_file:
+        for line_number, line in enumerate(log_file, start=1):
+            data = parse_key_values(line)
+            scene_id = data.get("scene_id")
+            episode_id = data.get("episode_id")
+            value = data.get(metric)
+            if scene_id is None or episode_id is None or value is None:
+                continue
+            try:
+                numeric_value = float(value)
+            except ValueError:
+                print(
+                    f"Warning: {path}:{line_number}: invalid {metric}={value!r}",
+                    file=sys.stderr,
+                )
+                continue
+            scene_id = short_scene_id(scene_id)
+            category = data.get("object_category")
+            if category is None:
+                category = goals.get((scene_id, str(episode_id)))
+            episodes.append(
+                {
+                    "scene": scene_id.split(".", 1)[0],
+                    "goal": category,
+                    "scene_goal": (
+                        f"{scene_id.split('.', 1)[0]} / {category}"
+                        if category is not None
+                        else None
+                    ),
+                    "value": numeric_value,
+                }
+            )
+    return episodes
 
-                try:
-                    success = float(success_str)
-                except ValueError:
-                    print(
-                        f"Warning: could not parse success on line {line_number} "
-                        f"of {path!r}: {success_str!r}",
-                        file=sys.stderr,
-                    )
-                    continue
 
-                scene_success_sum[scene_id] = scene_success_sum.get(scene_id, 0.0) + success
-                scene_counts[scene_id] = scene_counts.get(scene_id, 0) + 1
-
-    except FileNotFoundError:
-        print(f"Error: file not found: {path}", file=sys.stderr)
-        sys.exit(1)
-    except Exception as e:
-        print(f"Error while reading {path}: {e}", file=sys.stderr)
-        sys.exit(1)
-
-    # Average success per scene
+def aggregate(episodes: Iterable[dict], group_by: str) -> Dict[str, tuple]:
+    values = defaultdict(list)
+    for episode in episodes:
+        group = episode[group_by]
+        if group is not None:
+            values[group].append(episode["value"])
     return {
-        scene_id: scene_success_sum[scene_id] / scene_counts[scene_id]
-        for scene_id in scene_success_sum
+        group: (sum(group_values) / len(group_values), len(group_values))
+        for group, group_values in values.items()
     }
 
 
-def main():
+def print_table(
+    group_by: str,
+    metric: str,
+    names: List[str],
+    per_method: List[Dict[str, tuple]],
+) -> None:
+    groups = sorted(
+        set().union(*(method.keys() for method in per_method)),
+        key=str.casefold,
+    )
+
+    title = {"scene": "Scene", "goal": "Goal object", "scene_goal": "Scene / goal"}[
+        group_by
+    ]
+    print(f"\n{title} comparison ({metric})")
+    headers = [title] + [f"{name} (n)" for name in names]
+    table_rows = []
+    for group in groups:
+        cells = [group]
+        for method in per_method:
+            item = method.get(group)
+            cells.append("-" if item is None else f"{item[0]:.4f} ({item[1]})")
+        table_rows.append(cells)
+
+    widths = [
+        max([len(headers[index])] + [len(row[index]) for row in table_rows])
+        for index in range(len(headers))
+    ]
+    print("  ".join(value.ljust(widths[i]) for i, value in enumerate(headers)))
+    print("  ".join("-" * width for width in widths))
+    for row in table_rows:
+        print("  ".join(value.ljust(widths[i]) for i, value in enumerate(row)))
+
+
+def main() -> None:
     args = parse_arguments()
-
     if len(args.log_files) < 2:
-        print("Error: please provide at least two log files.", file=sys.stderr)
-        sys.exit(1)
+        raise SystemExit("Please provide at least two log files")
+    if args.names and len(args.names) != len(args.log_files):
+        raise SystemExit("--names must match the number of log files")
 
-    num_logs = len(args.log_files)
+    names = args.names or [os.path.basename(path) for path in args.log_files]
+    try:
+        goals_paths = goal_files_for_logs(args)
+        episode_logs = [
+            parse_log(path, goals_path, args.metric)
+            for path, goals_path in zip(args.log_files, goals_paths)
+        ]
+    except (OSError, ValueError) as error:
+        raise SystemExit(f"Error: {error}") from error
 
-    if args.focus < 0 or args.focus >= num_logs:
-        print(
-            f"Error: focus index {args.focus} is out of range for {num_logs} log files.",
-            file=sys.stderr,
+    if "goal" in args.group_by or "scene_goal" in args.group_by:
+        missing = sum(
+            episode["goal"] is None
+            for episodes in episode_logs
+            for episode in episodes
         )
-        sys.exit(1)
-
-    # Determine names
-    if args.names is not None:
-        if len(args.names) != num_logs:
+        if missing:
             print(
-                "Error: number of names must match number of log files.",
+                f"Warning: {missing} log entries have no goal metadata and are "
+                "omitted from goal-based tables. Run collect_goal_objects.py first.",
                 file=sys.stderr,
             )
-            sys.exit(1)
-        log_names = args.names
-    else:
-        log_names = [os.path.basename(p) or p for p in args.log_files]
 
-    # Parse all logs -> list of dicts: [ {scene -> avg_success}, ... ]
-    log_scene_success = []
-    for path in args.log_files:
-        log_scene_success.append(parse_log_file(path))
-
-    # Collect per-scene success rates across all logs
-    # scene_id -> [success_rate in log0, success_rate in log1, ...] (None if not present)
-    scene_to_sr_list = {}
-    for idx, sr_dict in enumerate(log_scene_success):
-        for scene_id, sr in sr_dict.items():
-            if scene_id not in scene_to_sr_list:
-                scene_to_sr_list[scene_id] = [None] * num_logs
-            scene_to_sr_list[scene_id][idx] = sr
-
-    # Build comparison rows: only scenes where focus log has data and at least one other log has data
-    rows = []
-    focus_idx = args.focus
-
-    for scene_id, srs in scene_to_sr_list.items():
-        focus_sr = srs[focus_idx]
-        if focus_sr is None:
-            continue
-
-        others = [sr for i, sr in enumerate(srs) if i != focus_idx and sr is not None]
-        if not others:
-            # No other logs for comparison
-            continue
-
-        avg_others = sum(others) / len(others)
-        relative_delta = (focus_sr - avg_others) / avg_others if avg_others != 0 else float('inf')
-        rows.append((scene_id, focus_sr, avg_others, relative_delta, srs))
-
-    # Sort by how much better (or worse) the focus log did vs the others
-    rows.sort(key=lambda x: x[3], reverse=True)  # sort by relative delta descending
-
-    # Print results
-    print(f"Comparing per-scene success rate across {num_logs} log files.")
-    print(f"Focus log index: {focus_idx}  ({log_names[focus_idx]})")
-    print()
-
-    header_cols = ["Scene", "Focus_SR", "Relative_Delta"] + [
-        f"SR[{name.split('.')[0]}]" for name in log_names
-    ]
-    print("\t".join(header_cols).expandtabs(20))
-
-    for scene_id, focus_sr, avg_others, relative_delta, srs in rows:
-        per_log_strs = [
-            "" if sr is None else f"{sr:.3f}"
-            for sr in srs
-        ]
-        cols = [
-            scene_id.split(".")[0],
-            f"{focus_sr:.3f}",
-            # f"{avg_others:.3f}",
-            f"{relative_delta:+.3f}",
-        ] + per_log_strs
-        print("\t".join(cols).expandtabs(20))
+    for group_by in args.group_by:
+        print_table(
+            group_by,
+            args.metric,
+            names,
+            [aggregate(episodes, group_by) for episodes in episode_logs],
+        )
 
 
 if __name__ == "__main__":

@@ -3,23 +3,28 @@
 This repository contains the scrutinized version of the original
 [InstructNav](https://github.com/LYX0501/InstructNav) project used for the paper:
 
-**When Engineering Outruns Intelligence: Rethinking Instruction-Guided Navigation**  
-https://arxiv.org/abs/2507.20021
+**When Geometry Matches Language: A Controlled Re-evaluation of InstructNav for ObjectNav** [[arXiv]](https://arxiv.org/abs/2507.20021)
+
+The [`logs/`](logs/) directory contains the evaluation logs supporting the results reported in the paper.
 
 ## Abstract
 
-Recent ObjectNav systems credit large language models (LLMs) for sizable
-zero-shot gains, yet it remains unclear how much comes from language versus
-geometry. We revisit this question by re-evaluating an instruction-guided
-pipeline, InstructNav, under a detector-controlled setting and introducing two
-training-free variants that only alter the action value map: a geometry-only
-Frontier Proximity Explorer (FPE) and a lightweight Semantic-Heuristic Frontier
-(SHF) that polls the LLM with simple frontier votes. Across HM3D and MP3D, FPE
-matches or exceeds the detector-controlled instruction follower while using no
-API calls and running faster; SHF attains comparable accuracy with a smaller,
-localized language prior. These results suggest that carefully engineered
-frontier geometry accounts for much of the reported progress, and that language
-is most reliable as a light heuristic rather than an end-to-end planner.
+We conduct a controlled re-evaluation of the InstructNav pipeline on ObjectNav,
+using matched semantic perception to isolate the contribution of
+language-conditioned frontier selection and planning. We introduce two
+deliberately simple diagnostic variants: FPE, which uses frontier geometry for
+exploration, and SHF, which augments frontier selection with LLM votes. Under
+ground-truth semantics, FPE performs comparably to our InstructNav-GT-4.1
+reproduction while eliminating API cost and reducing runtime. Under
+open-vocabulary perception, the methods likewise remain broadly competitive,
+with no consistent winner across datasets and metrics. Across both perception
+settings, we do not observe a consistent aggregate advantage from the full
+LLM/VLM stack over substantially simpler controls. SHF does not consistently
+improve over FPE overall, although category- and scene-level results reveal
+selected cases in which semantic voting is beneficial. These findings are
+limited to ObjectNav and do not question the necessity of language models for
+tasks involving compositional instructions, route following, or demand-driven
+navigation.
 
 The code focuses on ObjectNav experiments in Habitat and includes debug and
 benchmark entry points for comparing the original InstructNav-style agent with
@@ -40,13 +45,21 @@ layout unless you also update the paths there.
 
 ## Installation
 
-Clone this repository and download the GLEE/CLIP weights used by the perception
-stack:
+Running navigation experiments requires a CUDA-capable NVIDIA GPU. Analyzing
+the included evaluation logs requires only Python.
+
+Clone this repository and create the Conda environment.
 
 ```bash
 git clone https://github.com/matinaghaei/instructnav-scrutinized.git
 cd instructnav-scrutinized
+conda env create -f environment_droplet.yml
+conda activate instructnav
+```
 
+Download the GLEE and CLIP weights used by the perception stack.
+
+```bash
 huggingface-cli download openai/clip-vit-base-patch32 \
   --local-dir ./thirdparty/GLEE/clip-vit-base-patch32
 
@@ -55,30 +68,17 @@ huggingface-cli download Junfeng5/GLEE_demo GLEE_SwinL_Scaleup10m.pth \
   --local-dir ./thirdparty/GLEE/
 ```
 
-Create and activate the Conda environment:
-
-```bash
-conda env create -f environment_droplet.yml
-conda activate instructnav
-```
-
 Install Habitat from the sibling checkout:
 
 ```bash
 cd ..
-git clone --branch stable https://github.com/facebookresearch/habitat-lab.git
+git clone --branch v0.3.3 https://github.com/facebookresearch/habitat-lab.git
 cd habitat-lab
 
 pip install -e habitat-lab
 pip install -e habitat-baselines
 pip install git+https://github.com/openai/CLIP.git
 python -m pip install 'git+https://github.com/facebookresearch/detectron2.git'
-```
-
-Return to this repository before running experiments:
-
-```bash
-cd ../instructnav-scrutinized
 ```
 
 ## LLM API Setup
@@ -91,7 +91,7 @@ For the current OpenAI client path used by this repo:
 
 ```bash
 OPENAI_API_KEY=your_api_key_here
-GPT_API_DEPLOY=gpt-4o
+GPT_API_DEPLOY=gpt-4.1
 ```
 
 Use the model name you want in `GPT_API_DEPLOY`. If you adapt the commented
@@ -173,6 +173,28 @@ semantics, the semantic lexicon is expected at:
 habitat-lab/data/scene_datasets/hssd-hab/semantics/hssd-hab_semantic_lexicon.json
 ```
 
+After dataset setup, return to this repository from the `habitat-lab` root.
+
+```bash
+cd ../instructnav-scrutinized
+```
+
+## Quick Smoke Test
+
+After installation and dataset setup, a small debug run is the fastest way to
+check that Habitat, GLEE, API keys, and paths are wired correctly:
+
+```bash
+python objnav_benchmark.py \
+  --dataset hm3dv1 \
+  --agent default \
+  --eval_episodes 1 \
+  --max_episode_steps 50
+```
+
+Use `--agent frontier` first if you want to test the simulator/perception path
+without making LLM calls.
+
 ## Running
 
 Use `objnav_benchmark.py` for debug runs. It writes per-episode visualizations,
@@ -183,10 +205,11 @@ python objnav_benchmark.py \
   --dataset hm3dv1 \
   --split val \
   --agent default \
-  --eval_episodes 1
+  --episodes_per_scene 1
 ```
 
-Use `eval.py` for benchmarking. It writes aggregate logs under `logs/`.
+Use `eval.py` for benchmarking. It writes per-episode results under `logs/`
+and prints aggregate metrics.
 
 ```bash
 python eval.py \
@@ -234,24 +257,51 @@ python eval.py --dataset hm3dv1 --agent frontier --gt_semantics --eval_episodes 
 For MP3D:
 
 ```bash
-python eval.py --dataset mp3d --split val --agent frontier --eval_episodes -1
+python eval.py --dataset mp3d --agent frontier --eval_episodes -1
 ```
 
-## Quick Smoke Test
+## Analyzing Evaluation Logs
 
-After installation and dataset setup, a small debug run is the fastest way to
-check that Habitat, GLEE, API keys, and paths are wired correctly:
+You can analyze the evaluation logs in [`logs/`](logs/) without installing
+Habitat or running any navigation experiments.
+
+| Dataset | Full split | Reduced split |
+| --- | --- | --- |
+| HM3D | `hm3dv1_val_2000_final` | `hm3dv1_val_200_final` |
+| MP3D | `mp3d_val_2195_final` | `mp3d_val_220_final` |
+
+The reduced splits use `--episodes_per_scene 10` for HM3D and
+`--episodes_per_scene 20` for MP3D.
+
+The filename prefixes `default`, `frontier`, `llm`, and `lfg` correspond to
+InstructNav, FPE, SHF, and LFG, respectively. Method logs with `_gt` in the
+filename use ground-truth semantics. The others use GLEE.
+
+### Aggregate metrics
+
+Use `calc_stats.py` to compute SR, SPL, ASPL, average episode length, and AVM
+emptiness (when available). The script reads `optimal.txt` from the same
+directory to compute ASPL.
 
 ```bash
-python objnav_benchmark.py \
-  --dataset hm3dv1 \
-  --agent frontier \
-  --eval_episodes 1 \
-  --max_episode_steps 50
+python calc_stats.py logs/hm3dv1_val_200_final/default_500_gt.txt
 ```
 
-Use `--agent frontier` first if you want to test the simulator/perception path
-without making LLM calls.
+### Comparisons by scene and goal category
+
+Use `compare_logs.py` to compare methods by scene and goal category. The
+script reads goal categories from the accompanying `goal_objects.txt` file.
+
+```bash
+python compare_logs.py \
+  logs/hm3dv1_val_2000_final/default_500_gt.txt \
+  logs/hm3dv1_val_2000_final/frontier_500_gt.txt \
+  logs/hm3dv1_val_2000_final/llm_500_gt.txt \
+  --names InstructNav FPE SHF
+```
+
+The default metric is SR. Use `--metric spl` to compare SPL or `--group-by goal`
+to restrict the output to goal categories.
 
 ## Citation
 

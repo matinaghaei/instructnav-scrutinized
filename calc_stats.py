@@ -80,7 +80,8 @@ def main(log_file_path, episode_type):
     total_spl = 0.0
     total_steps = 0
     total_action_spl = 0.0    # NEW: accumulator for the new metric
-    total_action_affordance = 0.0  # NEW
+    total_action_affordance = 0.0
+    affordance_count = 0
     match_count = 0
 
     try:
@@ -114,7 +115,10 @@ def main(log_file_path, episode_type):
                     success = float(data.get('success', 0.0))
                     spl = float(data.get('spl', 0.0))
                     steps = int(data.get('steps', 0))
-                    action_affordance_rate = float(data.get('action_affordance_rate', 0.0))  # NEW
+                    action_affordance_rate = (
+                        float(data['action_affordance_rate'])
+                        if 'action_affordance_rate' in data else None
+                    )
                 except ValueError as ve:
                     print(f"Warning: Skipping line {line_number} due to parsing error: {ve}")
                     continue
@@ -132,7 +136,9 @@ def main(log_file_path, episode_type):
                 else:
                     action_spl = 0.0
                 total_action_spl += action_spl
-                total_action_affordance += action_affordance_rate  # NEW
+                if action_affordance_rate is not None:
+                    total_action_affordance += action_affordance_rate
+                    affordance_count += 1
                 match_count += 1
 
     except FileNotFoundError:
@@ -148,7 +154,10 @@ def main(log_file_path, episode_type):
         avg_spl = total_spl / match_count
         avg_steps = total_steps / match_count
         avg_action_spl = total_action_spl / match_count  # NEW
-        avg_action_affordance = total_action_affordance / match_count  # NEW
+        avg_emptiness = (
+            f"{1 - total_action_affordance / affordance_count:.4f}"
+            if affordance_count else "N/A"
+        )
 
         if episode_type == "all":
             print(f"Processed {match_count} entries from 'all episodes'.")
@@ -159,7 +168,7 @@ def main(log_file_path, episode_type):
         print(f"Average SPL: {avg_spl:.4f}")
         print(f"Average Steps: {avg_steps:.2f}")
         print(f"Average action-based SPL: {avg_action_spl:.4f}")  # NEW
-        print(f"Average Rate of Action Value Map Emptiness: {1 - avg_action_affordance:.4f}")  # NEW
+        print(f"Average Rate of Action Value Map Emptiness: {avg_emptiness}")
     else:
         print("No matching episodes found in the log file.")
 

@@ -4,7 +4,6 @@
 **/__pycache__
 .env
 images
-logs
 thirdparty/GLEE/clip-vit-base-patch32
 monitor-depth.jpg
 monitor-panoramic.jpg

@@ -54,14 +54,13 @@ class Benchmark:
         :return: dict containing metrics tracked by environment.
         """
 
+        available_episodes = len(self._env.episode_iterator.episodes)
         if num_episodes is None:
-            num_episodes = len(self._env.episodes)
+            num_episodes = available_episodes
         else:
-            assert num_episodes <= len(self._env.episodes), (
-                "num_episodes({}) is larger than number of episodes "
-                "in environment ({})".format(
-                    num_episodes, len(self._env.episodes)
-                )
+            assert num_episodes <= available_episodes, (
+                f"num_episodes({num_episodes}) exceeds the sampled episode "
+                f"count ({available_episodes})"
             )
 
         assert num_episodes > 0, "num_episodes should be greater than 0"

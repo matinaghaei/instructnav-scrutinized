@@ -81,10 +81,11 @@ if __name__ == "__main__":
                                     visualize_aff_maps=True)
     habitat_agent = HM3D_Objnav_Agent(habitat_env,habitat_mapper,chainon_mode=args.agent,args=args,debug=True)
     evaluation_metrics = []
-    for i in tqdm(range(habitat_env.number_of_episodes)):
+    num_episodes = len(habitat_env.episode_iterator.episodes)
+    dataset_name = f"{args.dataset}_{args.split}_{num_episodes}"
+    for i in tqdm(range(num_episodes)):
         observations = habitat_env.reset()
         habitat_agent.reset()
-        dataset_name = f"{args.dataset}_{args.split}_{len(habitat_env.episodes)}"
         algorithm_name = f"{args.agent}_{args.max_episode_steps}" + ("_snap_point" if args.snap_point else "") + ("_gt" if args.gt_semantics else "")
         dirname = os.path.join("images", dataset_name, algorithm_name, "%02d" % i)
         os.makedirs(dirname, exist_ok=True)
