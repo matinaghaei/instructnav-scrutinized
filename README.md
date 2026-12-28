@@ -3,7 +3,7 @@
 This repository contains the scrutinized version of the original
 [InstructNav](https://github.com/LYX0501/InstructNav) project used for the paper:
 
-**When Geometry Matches Language: A Controlled Re-evaluation of InstructNav for ObjectNav** [[arXiv]](https://arxiv.org/abs/2507.20021)
+**When Geometry Matches Language: A Controlled Re-evaluation of InstructNav for ObjectNav** [[TMLR]](https://openreview.net/forum?id=49WESFidIW) [[arXiv]](https://arxiv.org/abs/2507.20021)
 
 The [`logs/`](logs/) directory contains the evaluation logs supporting the results reported in the paper.
 
@@ -308,17 +308,17 @@ to restrict the output to goal categories.
 If you use this scrutinized code or analysis, please cite:
 
 ```bibtex
-@misc{aghaei2025engineering,
-  title={When Engineering Outruns Intelligence: Rethinking Instruction-Guided Navigation},
-  author={Aghaei, Matin and Zhang, Lingfeng and Alomrani, Mohammad Ali and Biparva, Mahdi and Zhang, Yingxue},
-  year={2025},
-  eprint={2507.20021},
-  archivePrefix={arXiv},
-  primaryClass={cs.RO}
+@article{aghaei2026when,
+  title={When Geometry Matches Language: A Controlled Re-evaluation of InstructNav for ObjectNav},
+  author={Matin Aghaei and Lingfeng Zhang and Mohammad Ali Alomrani and Mahdi Biparva and Yingxue Zhang},
+  journal={Transactions on Machine Learning Research},
+  issn={2835-8856},
+  year={2026},
+  url={https://openreview.net/forum?id=49WESFidIW}
 }
 ```
 
-The original InstructNav paper and codebase are:
+Original InstructNav paper:
 
 ```bibtex
 @misc{long2024instructnav,
